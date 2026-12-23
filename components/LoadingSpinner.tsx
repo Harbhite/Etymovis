@@ -60,7 +60,7 @@ const LoadingSpinner: React.FC<LoadingSpinnerProps> = ({ progress }) => {
         </p>
       </div>
 
-      <style dangerouslySetInnerHTML={{ __html: `
+      <style>{`
         @keyframes slide-up {
           from { transform: translateY(20px); opacity: 0; }
           to { transform: translateY(0); opacity: 1; }
@@ -68,7 +68,7 @@ const LoadingSpinner: React.FC<LoadingSpinnerProps> = ({ progress }) => {
         .animate-slide-up {
           animation: slide-up 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
         }
-      `}} />
+      `}</style>
     </div>
   );
 };

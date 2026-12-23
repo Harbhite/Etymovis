@@ -1,5 +1,4 @@
-
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useLayoutEffect } from 'react';
 import { EtymologyTree, MindmapNode } from '../types';
 
 interface ChronologicalLineProps {
@@ -7,225 +6,191 @@ interface ChronologicalLineProps {
   exportTrigger: { format: 'png' | 'svg' | 'pdf' | 'jpeg' | null; timestamp: number } | null;
   onContentReadyForExport: (content: SVGSVGElement | null) => void;
   isFullScreen: boolean;
-  onNodeHover?: (tooltip: { x: number; y: number; content: any }) => void;
+  isDarkMode?: boolean;
+  searchTerm?: string;
+  onNodeHover?: (tooltip: { x: number; y: number; content: EtymologyTree }) => void;
   onNodeLeave?: () => void;
 }
 
-const NODE_WIDTH = 200;
-const NODE_HEIGHT = 80;
-const HORIZONTAL_SPACING = 220;
-const VERTICAL_STACK_SPACING = 40;
-const TIMELINE_CENTER_Y_OFFSET = 0;
+const NODE_WIDTH = 210;
+const NODE_HEIGHT = 104;
+const HORIZONTAL_SPACING = 268;
+const VERTICAL_STACK_SPACING = 44;
+const PADDING_X = 72;
+const PADDING_Y = 80;
 
-const LANGUAGE_FAMILY_COLORS: { [key: string]: string } = {
-  'PIE': '#4A5D45',
+const LANGUAGE_FAMILY_COLORS: Record<string, string> = {
+  PIE: '#4A5D45',
   'Proto-Germanic': '#964B3B',
-  'Latin': '#C27B66',
-  'Greek': '#3B5B66',
+  Latin: '#C27B66',
+  Greek: '#3B5B66',
   'Old English': '#5E7153',
-  'English': '#D4A373',
+  English: '#D4A373',
   'Misc. Germanic': '#7C677F',
-  'Other': '#A68A78',
+  Other: '#A68A78',
 };
 
 const getLanguageFamily = (language: string): string => {
   if (typeof language !== 'string') return 'Other';
-  if (language.includes('PIE')) return 'PIE';
-  if (language.includes('Proto-Germanic')) return 'Proto-Germanic';
-  if (language.includes('Latin') || language.includes('Old French') || language.includes('French')) return 'Latin';
-  if (language.includes('Greek')) return 'Greek';
-  if (language.includes('Old English')) return 'Old English';
-  if (language.includes('English') && !language.includes('Old')) return 'English';
-  if (language.includes('Germanic')) return 'Misc. Germanic';
+  const l = language.toLowerCase();
+  if (l.includes('pie') || l.includes('proto-indo')) return 'PIE';
+  if (l.includes('proto-germanic')) return 'Proto-Germanic';
+  if (l.includes('latin') || l.includes('french')) return 'Latin';
+  if (l.includes('greek')) return 'Greek';
+  if (l.includes('old english')) return 'Old English';
+  if (l.includes('english')) return 'English';
+  if (l.includes('germanic')) return 'Misc. Germanic';
   return 'Other';
 };
 
-const ChronologicalLine: React.FC<ChronologicalLineProps> = ({ data, exportTrigger, onContentReadyForExport, isFullScreen, onNodeHover, onNodeLeave }) => {
-  const [nodes, setNodes] = useState<MindmapNode[]>([]);
-  const [svgDimensions, setSvgDimensions] = useState({ width: 0, height: 0 });
+const truncate = (value: string, max: number): string =>
+  value.length > max ? `${value.slice(0, max - 1)}…` : value;
+
+const matchesQuery = (node: MindmapNode, query: string): boolean => {
+  if (!query) return false;
+  const q = query.toLowerCase();
+  return [node.word, node.language, node.meaning, node.era, node.context].some(
+    (v) => typeof v === 'string' && v.toLowerCase().includes(q)
+  );
+};
+
+const flattenTree = (
+  tree: EtymologyTree | null,
+  parentId: string | null = null,
+  level = 0,
+  path = 'root'
+): MindmapNode[] => {
+  if (!tree || typeof tree.word !== 'string' || typeof tree.language !== 'string') {
+    return [];
+  }
+
+  const id = path;
+  const languageFamily = getLanguageFamily(tree.language);
+  const color = LANGUAGE_FAMILY_COLORS[languageFamily] || LANGUAGE_FAMILY_COLORS.Other;
+
+  const currentNode: MindmapNode = {
+    id,
+    text: `${tree.language}: ${tree.word}${tree.meaning ? ` ("${tree.meaning}")` : ''}`,
+    word: tree.word,
+    language: tree.language,
+    languageFamily,
+    meaning: tree.meaning,
+    era: tree.era,
+    context: tree.context,
+    parentId,
+    childrenIds: [],
+    level,
+    isExpanded: true,
+    x: 0,
+    y: 0,
+    width: NODE_WIDTH,
+    height: NODE_HEIGHT,
+    color,
+    highlighted: false,
+    subtreeHeight: 0,
+    subtreeWidth: 0,
+    childrenYStart: 0,
+  };
+
+  const childrenNodes: MindmapNode[] = [];
+  if (Array.isArray(tree.children)) {
+    tree.children.forEach((child, childIndex) => {
+      if (child && typeof child.word === 'string' && typeof child.language === 'string') {
+        const childPath = `${path}-${childIndex}`;
+        currentNode.childrenIds.push(childPath);
+        childrenNodes.push(...flattenTree(child, id, level + 1, childPath));
+      }
+    });
+  }
+
+  return [currentNode, ...childrenNodes];
+};
+
+const ChronologicalLine: React.FC<ChronologicalLineProps> = ({
+  data,
+  exportTrigger,
+  onContentReadyForExport,
+  isFullScreen,
+  isDarkMode = false,
+  searchTerm = '',
+  onNodeHover,
+  onNodeLeave,
+}) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
-  const [animatedNodes, setAnimatedNodes] = useState<string[]>([]);
+  const [containerDim, setContainerDim] = useState({ width: 900, height: 600 });
 
-  const flattenTree = useCallback((tree: EtymologyTree | null, parentId: string | null = null, level: number = 0, index: number = 0): MindmapNode[] => {
-    if (!tree) return [];
-
-    if (typeof tree.word !== 'string' || typeof tree.language !== 'string') {
-      return [];
-    }
-
-    const id = `${tree.word}-${tree.language}-${level}-${index}`;
-    const languageFamily = getLanguageFamily(tree.language);
-    const color = LANGUAGE_FAMILY_COLORS[languageFamily] || LANGUAGE_FAMILY_COLORS['Other'];
-
-    const currentNode: MindmapNode = {
-      id,
-      text: `${tree.language}: ${tree.word}${tree.meaning ? ` ("${tree.meaning}")` : ''}`,
-      word: tree.word,
-      language: tree.language,
-      languageFamily,
-      meaning: tree.meaning,
-      parentId,
-      childrenIds: [],
-      level,
-      isExpanded: true,
-      x: 0, y: 0,
-      width: NODE_WIDTH,
-      height: NODE_HEIGHT,
-      color,
-      highlighted: false,
-      subtreeHeight: 0,
-      subtreeWidth: 0,
-      childrenYStart: 0,
+  useLayoutEffect(() => {
+    const updateSize = () => {
+      if (!containerRef.current) return;
+      const { width, height } = containerRef.current.getBoundingClientRect();
+      setContainerDim({
+        width: Math.max(width, 600),
+        height: isFullScreen ? Math.max(window.innerHeight, 600) : Math.max(height, 600),
+      });
     };
 
-    const childrenNodes: MindmapNode[] = [];
-    tree.children?.forEach((child, childIndex) => {
-      if (child && typeof child.word === 'string' && typeof child.language === 'string') {
-        const childId = `${child.word}-${child.language}-${level + 1}-${childIndex}`;
-        currentNode.childrenIds.push(childId);
-        childrenNodes.push(...flattenTree(child, id, level + 1, childIndex));
-      }
-    });
+    updateSize();
+    const observer = new ResizeObserver(updateSize);
+    if (containerRef.current) observer.observe(containerRef.current);
+    window.addEventListener('resize', updateSize);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', updateSize);
+    };
+  }, [isFullScreen]);
 
-    return [currentNode, ...childrenNodes];
-  }, []);
+  const layout = useMemo(() => {
+    const flatNodes = flattenTree(data);
+    if (!flatNodes.length) {
+      return { nodes: [] as MindmapNode[], width: containerDim.width, height: containerDim.height, spineY: containerDim.height / 2, levelXs: [] as number[] };
+    }
 
-  const calculateLayout = useCallback((flatNodes: MindmapNode[], containerWidth: number, containerHeight: number): MindmapNode[] => {
-    if (!flatNodes.length) return [];
-
-    const nodesByLevel: { [key: number]: MindmapNode[] } = {};
+    const byLevel = new Map<number, MindmapNode[]>();
     let maxLevel = 0;
-    flatNodes.forEach(node => {
-      if (!nodesByLevel[node.level]) {
-        nodesByLevel[node.level] = [];
-      }
-      nodesByLevel[node.level].push(node);
+    for (const node of flatNodes) {
+      const arr = byLevel.get(node.level) || [];
+      arr.push(node);
+      byLevel.set(node.level, arr);
       maxLevel = Math.max(maxLevel, node.level);
+    }
+
+    let maxStackCount = 1;
+    byLevel.forEach((list) => {
+      maxStackCount = Math.max(maxStackCount, list.length);
     });
 
-    const laidOutNodes = new Map<string, MindmapNode>(flatNodes.map(node => [node.id, { ...node }]));
+    const contentWidth = PADDING_X * 2 + maxLevel * HORIZONTAL_SPACING + NODE_WIDTH;
+    const width = Math.max(containerDim.width, contentWidth);
 
-    let minLevelY = Infinity;
-    let maxLevelY = -Infinity;
+    const maxStackHeight = maxStackCount * NODE_HEIGHT + (maxStackCount - 1) * VERTICAL_STACK_SPACING;
+    const height = Math.max(containerDim.height, maxStackHeight + PADDING_Y * 2 + 60);
+    const centerY = height / 2;
+    const offsetX = Math.max(PADDING_X, (width - (maxLevel * HORIZONTAL_SPACING + NODE_WIDTH)) / 2);
+
+    const levelXs: number[] = [];
+    const positioned: MindmapNode[] = [];
 
     for (let level = 0; level <= maxLevel; level++) {
-      const nodesAtLevel = nodesByLevel[level] || [];
-      const levelX = (level * HORIZONTAL_SPACING) + NODE_WIDTH / 2;
+      const list = byLevel.get(level) || [];
+      const x = offsetX + level * HORIZONTAL_SPACING + NODE_WIDTH / 2;
+      levelXs.push(x);
 
-      nodesAtLevel.sort((a, b) => a.id.localeCompare(b.id));
+      const levelHeight = list.length * NODE_HEIGHT + Math.max(0, list.length - 1) * VERTICAL_STACK_SPACING;
+      const startY = centerY - levelHeight / 2;
 
-      const totalHeightAtLevel = nodesAtLevel.length * NODE_HEIGHT + (nodesAtLevel.length - 1) * VERTICAL_STACK_SPACING;
-      
-      let startY = containerHeight / 2 - totalHeightAtLevel / 2 + TIMELINE_CENTER_Y_OFFSET;
-
-      nodesAtLevel.forEach((node, index) => {
-        const positionedNode = laidOutNodes.get(node.id)!;
-        positionedNode.x = levelX;
-        positionedNode.y = startY + index * (NODE_HEIGHT + VERTICAL_STACK_SPACING) + NODE_HEIGHT / 2;
-        laidOutNodes.set(node.id, positionedNode);
-      });
-
-      if (nodesAtLevel.length > 0) {
-        minLevelY = Math.min(minLevelY, startY);
-        maxLevelY = Math.max(maxLevelY, startY + totalHeightAtLevel);
-      }
-    }
-
-    // Center horizontally if possible, or start from left
-    const minX = Math.min(...Array.from(laidOutNodes.values()).map(n => n.x - NODE_WIDTH/2));
-    const maxX = Math.max(...Array.from(laidOutNodes.values()).map(n => n.x + NODE_WIDTH/2));
-    
-    const contentWidth = maxX - minX;
-    let offsetX = Math.max(50, (containerWidth - contentWidth) / 2 - minX);
-
-    // If content is wider than container, ensure it starts with some padding
-    if (contentWidth > containerWidth) {
-        offsetX = 50 - minX;
-    }
-
-    Array.from(laidOutNodes.values()).forEach(node => {
-        node.x += offsetX;
-    });
-
-    // Update Dimensions to fit content if larger than view
-    const totalContentWidth = Math.max(containerWidth, maxX + offsetX + 50);
-    const totalContentHeight = Math.max(containerHeight, maxLevelY + 50); // Add some padding
-
-    if (totalContentWidth !== svgDimensions.width || totalContentHeight !== svgDimensions.height) {
-         // Avoid infinite loop by only updating if significantly different or if current is 0
-         if (Math.abs(totalContentWidth - svgDimensions.width) > 10 || Math.abs(totalContentHeight - svgDimensions.height) > 10 || svgDimensions.width === 0) {
-             // We can't set state during render/calc, so we do it via effect or verify logic
-         }
-    }
-
-    return Array.from(laidOutNodes.values());
-  }, []);
-
-  useEffect(() => {
-    if (data) {
-      const initialFlatNodes = flattenTree(data);
-      setNodes(initialFlatNodes);
-      setAnimatedNodes([]);
-
-      // Staggered animation trigger
-      const timeouts: NodeJS.Timeout[] = [];
-      initialFlatNodes.forEach((node, index) => {
-        const timeout = setTimeout(() => {
-          setAnimatedNodes(prev => [...prev, node.id]);
-        }, index * 100 + 100);
-        timeouts.push(timeout);
-      });
-
-      return () => {
-        timeouts.forEach(clearTimeout);
-      };
-    } else {
-      setNodes([]);
-    }
-  }, [data, flattenTree]);
-
-
-  // Resize handler
-  useEffect(() => {
-    const handleResize = () => {
-      if (containerRef.current) {
-        const { width, height } = containerRef.current.getBoundingClientRect();
-        // If fullscreen, use window dimensions, else use container dimensions (but ensure min height)
-        const actualHeight = isFullScreen ? window.innerHeight : Math.max(height, 600);
-        const actualWidth = isFullScreen ? window.innerWidth : width;
-
-        // Recalculate layout with new dimensions
-        setNodes(prevNodes => calculateLayout(prevNodes, actualWidth, actualHeight));
-      }
-    };
-
-    window.addEventListener('resize', handleResize);
-    // Initial call
-    handleResize();
-
-    return () => window.removeEventListener('resize', handleResize);
-  }, [isFullScreen, calculateLayout, nodes.length]);
-
-  // Update SVG dimensions based on content
-  useEffect(() => {
-    if (containerRef.current && nodes.length > 0) {
-      const { width, height } = containerRef.current.getBoundingClientRect();
-      const actualHeight = isFullScreen ? window.innerHeight : Math.max(height, 600);
-      const actualWidth = isFullScreen ? window.innerWidth : width;
-
-      const maxX = Math.max(...nodes.map(n => n.x + NODE_WIDTH/2), actualWidth);
-      const maxY = Math.max(...nodes.map(n => n.y + NODE_HEIGHT/2), actualHeight);
-
-      setSvgDimensions(prev => {
-        if (prev.width !== maxX + 50 || prev.height !== maxY + 50) {
-          return { width: maxX + 50, height: maxY + 50 };
-        }
-        return prev;
+      list.forEach((node, idx) => {
+        positioned.push({
+          ...node,
+          x,
+          y: startY + idx * (NODE_HEIGHT + VERTICAL_STACK_SPACING) + NODE_HEIGHT / 2,
+        });
       });
     }
-  }, [nodes, isFullScreen]);
 
+    const spineY = height - 44;
+    return { nodes: positioned, width, height, spineY, levelXs };
+  }, [data, containerDim]);
 
   useEffect(() => {
     if (exportTrigger && svgRef.current) {
@@ -233,122 +198,245 @@ const ChronologicalLine: React.FC<ChronologicalLineProps> = ({ data, exportTrigg
     }
   }, [exportTrigger, onContentReadyForExport]);
 
-  const getPath = (startNode: MindmapNode, endNode: MindmapNode): string => {
-    const startX = startNode.x + NODE_WIDTH / 2;
-    const startY = startNode.y;
-    const endX = endNode.x - NODE_WIDTH / 2;
-    const endY = endNode.y;
-
-    if (endX < startX + 50) {
-        // Curve for when nodes are close horizontally or backwards (shouldn't happen in timeline usually but just in case)
-        return `M${startX} ${startY} C ${startX + 50} ${startY}, ${endX - 50} ${endY}, ${endX} ${endY}`;
-    }
-
-    const controlX1 = startX + (endX - startX) / 2;
-    const controlY1 = startY;
-    const controlX2 = endX - (endX - startX) / 2;
-    const controlY2 = endY;
-
-    return `M${startX} ${startY} C ${controlX1} ${controlY1}, ${controlX2} ${controlY2}, ${endX} ${endY}`;
+  const getPath = (parent: MindmapNode, child: MindmapNode): string => {
+    const startX = parent.x + NODE_WIDTH / 2;
+    const startY = parent.y;
+    const endX = child.x - NODE_WIDTH / 2 - 4;
+    const endY = child.y;
+    const midX = (startX + endX) / 2;
+    return `M${startX} ${startY} C ${midX} ${startY}, ${midX} ${endY}, ${endX} ${endY}`;
   };
 
   if (!data) {
     return (
-      <div className="flex justify-center items-center h-full text-text-light text-lg italic">
+      <div
+        className={`flex justify-center items-center h-full text-lg italic ${
+          isDarkMode ? 'text-white/60' : 'text-text-light'
+        }`}
+      >
         Begin your journey through time...
       </div>
     );
   }
 
-  const maxLevel = nodes.reduce((max, node) => Math.max(max, node.level), 0);
-  const timelineStartX = nodes.length > 0 ? Math.min(...nodes.map(n => n.x)) - NODE_WIDTH : 50;
-  const timelineEndX = nodes.length > 0 ? Math.max(...nodes.map(n => n.x)) + NODE_WIDTH : 800;
-  // Determine timeline Y based on the middle of the vertical space
-  const timelineY = svgDimensions.height / 2 + TIMELINE_CENTER_Y_OFFSET;
+  const trimmedQuery = searchTerm.trim();
+  const hasSearch = trimmedQuery.length > 0;
+  const nodeById = new Map<string, MindmapNode>(layout.nodes.map((n) => [n.id, n]));
+
+  const bgColor = isDarkMode ? '#1a1918' : '#F9F8F4';
+  const cardBg = isDarkMode ? '#272522' : '#FFFFFF';
+  const textPrimary = isDarkMode ? '#F9F8F4' : '#2A2622';
+  const textMuted = isDarkMode ? '#B7AEA5' : '#6B635B';
+  const spineStroke = isDarkMode ? 'rgba(255,255,255,0.22)' : 'rgba(42,38,34,0.2)';
+  const highlightStroke = isDarkMode ? '#C27B66' : '#4A5D45';
+
+  const firstAxisX = layout.levelXs.length > 0 ? Math.max(36, layout.levelXs[0] - NODE_WIDTH / 2) : 40;
+  const lastAxisX =
+    layout.levelXs.length > 0
+      ? Math.min(layout.width - 36, layout.levelXs[layout.levelXs.length - 1] + NODE_WIDTH / 2)
+      : layout.width - 40;
 
   return (
-    <div ref={containerRef} className={`relative w-full overflow-auto rounded-xl bg-card-glass shadow-deep p-4 transition-all duration-500
-                                       ${isFullScreen ? 'h-full fixed inset-0 z-50 bg-bg-paper' : 'min-h-[600px] h-[calc(100vh-250px)]'}`}>
+    <div
+      ref={containerRef}
+      className={`relative w-full overflow-auto rounded-xl shadow-deep transition-colors duration-300 ${
+        isDarkMode ? 'bg-[#1a1918] border border-white/10' : 'bg-[#F9F8F4] border border-black/5'
+      } ${isFullScreen ? 'h-full rounded-none' : 'min-h-[600px] h-[calc(100vh-250px)]'}`}
+    >
       <svg
         ref={svgRef}
-        width={svgDimensions.width}
-        height={svgDimensions.height}
-        className="min-w-full min-h-full"
+        width={layout.width}
+        height={layout.height}
+        viewBox={`0 0 ${layout.width} ${layout.height}`}
+        xmlns="http://www.w3.org/2000/svg"
+        className="block"
       >
         <defs>
-          <linearGradient id="timeline-gradient" x1="0%" y1="0%" x2="100%" y2="0%">
-             <stop offset="0%" stopColor="#ccc" stopOpacity="0" />
-             <stop offset="10%" stopColor="#ccc" stopOpacity="0.5" />
-             <stop offset="90%" stopColor="#ccc" stopOpacity="0.5" />
-             <stop offset="100%" stopColor="#ccc" stopOpacity="0" />
-          </linearGradient>
           <marker id="arrowhead-chrono" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
             <polygon points="0 0, 10 3.5, 0 7" fill="#A68A78" />
           </marker>
         </defs>
 
+        {/* Explicit background for crisp standalone SVG/PNG/JPEG/PDF exports */}
+        <rect width={layout.width} height={layout.height} fill={bgColor} />
+
+        {/* Subtle axis header */}
+        <text
+          x={firstAxisX}
+          y={34}
+          fontFamily="DM Sans, sans-serif"
+          fontSize="10"
+          fontWeight="700"
+          letterSpacing="0.16em"
+          fill={textMuted}
+        >
+          MODERN → ANCESTRAL ROOTS
+        </text>
+
+        {/* Bottom chronological axis spine */}
         <line
-          x1={timelineStartX}
-          y1={timelineY}
-          x2={timelineEndX}
-          y2={timelineY}
-          stroke="url(#timeline-gradient)"
-          strokeWidth="4"
-          strokeDasharray="10,5"
-          className="opacity-30"
+          x1={firstAxisX}
+          y1={layout.spineY}
+          x2={lastAxisX}
+          y2={layout.spineY}
+          stroke={spineStroke}
+          strokeWidth="2"
+          strokeDasharray="6,5"
         />
 
-        {nodes.map(node => {
-            const parentNode = nodes.find(n => n.id === node.parentId);
-            if (!parentNode) return null;
-            const isVisible = animatedNodes.includes(node.id) && animatedNodes.includes(parentNode.id);
+        {/* Level tick markers on axis */}
+        {layout.levelXs.map((lx, idx) => (
+          <g key={`axis-${idx}`}>
+            <circle cx={lx} cy={layout.spineY} r="4.5" fill={highlightStroke} />
+            <text
+              x={lx}
+              y={layout.spineY + 20}
+              textAnchor="middle"
+              fontFamily="DM Sans, sans-serif"
+              fontSize="10"
+              fontWeight="600"
+              fill={textMuted}
+            >
+              {idx === 0 ? 'Modern' : `Gen -${idx}`}
+            </text>
+          </g>
+        ))}
 
-            return (
-                <path
-                    key={`${parentNode.id}-${node.id}`}
-                    d={getPath(parentNode, node)}
-                    fill="none"
-                    stroke={node.color}
-                    strokeWidth="2"
-                    markerEnd="url(#arrowhead-chrono)"
-                    className={`transition-all duration-1000 ease-out ${isVisible ? 'opacity-60' : 'opacity-0'}`}
-                    style={{
-                        strokeDasharray: '1000',
-                        strokeDashoffset: isVisible ? '0' : '1000'
-                    }}
-                />
-            );
+        {/* Curved connectors */}
+        {layout.nodes.map((node) => {
+          if (!node.parentId) return null;
+          const parent = nodeById.get(node.parentId);
+          if (!parent) return null;
+          const dimmed = hasSearch && !matchesQuery(node, trimmedQuery) && !matchesQuery(parent, trimmedQuery);
+          return (
+            <path
+              key={`${parent.id}->${node.id}`}
+              d={getPath(parent, node)}
+              fill="none"
+              stroke={node.color}
+              strokeWidth="2"
+              opacity={dimmed ? 0.2 : 0.72}
+              markerEnd="url(#arrowhead-chrono)"
+            />
+          );
         })}
 
-        {nodes.map((node, i) => {
-             const isVisible = animatedNodes.includes(node.id);
-             return (
-              <foreignObject
-                key={node.id}
-                x={node.x - NODE_WIDTH / 2}
-                y={node.y - NODE_HEIGHT / 2}
+        {/* Pure vector SVG node cards (no foreignObject export bugs) */}
+        {layout.nodes.map((node) => {
+          const isMatch = matchesQuery(node, trimmedQuery);
+          const opacity = hasSearch && !isMatch ? 0.35 : 1;
+          const cardX = node.x - NODE_WIDTH / 2;
+          const cardY = node.y - NODE_HEIGHT / 2;
+          const strokeColor = isMatch ? highlightStroke : node.color;
+
+          return (
+            <g
+              key={node.id}
+              opacity={opacity}
+              style={{ cursor: 'pointer' }}
+              onMouseEnter={(e) =>
+                onNodeHover?.({
+                  x: e.clientX,
+                  y: e.clientY,
+                  content: {
+                    word: node.word,
+                    language: node.language,
+                    meaning: node.meaning,
+                    era: node.era,
+                    context: node.context,
+                  },
+                })
+              }
+              onMouseLeave={() => onNodeLeave?.()}
+            >
+              {/* Drop shadow substitute */}
+              <rect
+                x={cardX}
+                y={cardY + 3}
                 width={NODE_WIDTH}
                 height={NODE_HEIGHT}
-                className={`transition-all duration-700 transform ${isVisible ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-4 scale-95'}`}
-                style={{ transitionDelay: `${i * 50}ms` }}
-              >
-                <div
-                  className="flex flex-col items-center justify-center p-2 rounded-xl border-b-4 bg-white shadow-soft text-center h-full transition-all duration-300 hover:-translate-y-1 hover:shadow-deep group cursor-default"
-                  style={{ borderColor: node.color }}
-                  onMouseEnter={(e) => onNodeHover && onNodeHover({ x: e.clientX, y: e.clientY, content: node })}
-                  onMouseLeave={() => onNodeLeave && onNodeLeave()}
-                >
-                  <div className="font-sans text-[10px] uppercase tracking-wider text-text-light group-hover:text-text-ink transition-colors">{node.language}</div>
-                  <div className="font-serif text-lg font-bold text-text-ink leading-tight mt-1">
-                    {node.word}
-                  </div>
-                  {node.meaning && <div className="text-xs text-text-light italic max-w-[95%] truncate mt-0.5 opacity-80 group-hover:opacity-100">{node.meaning}</div>}
+                rx="12"
+                fill={isDarkMode ? 'rgba(0,0,0,0.45)' : 'rgba(42,38,34,0.08)'}
+              />
+              {/* Main card */}
+              <rect
+                x={cardX}
+                y={cardY}
+                width={NODE_WIDTH}
+                height={NODE_HEIGHT}
+                rx="12"
+                fill={isMatch ? (isDarkMode ? '#3a2b25' : '#eef3ec') : cardBg}
+                stroke={strokeColor}
+                strokeWidth={isMatch ? 2.5 : 1.25}
+              />
+              {/* Bottom family accent bar */}
+              <rect
+                x={cardX + 12}
+                y={cardY + NODE_HEIGHT - 5}
+                width={NODE_WIDTH - 24}
+                height={4}
+                rx="2"
+                fill={node.color}
+              />
 
-                  {/* Timeline Dot */}
-                  <div className="absolute -bottom-[22px] left-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-white border-2 z-10" style={{ borderColor: node.color }}></div>
-                </div>
-              </foreignObject>
-            );
+              {/* Language */}
+              <text
+                x={node.x}
+                y={cardY + 23}
+                textAnchor="middle"
+                fontFamily="DM Sans, sans-serif"
+                fontSize="10"
+                fontWeight="700"
+                letterSpacing="0.06em"
+                fill={textMuted}
+              >
+                {truncate(node.language.toUpperCase(), 24)}
+              </text>
+
+              {/* Word */}
+              <text
+                x={node.x}
+                y={cardY + 50}
+                textAnchor="middle"
+                fontFamily="Cormorant Garamond, Georgia, serif"
+                fontSize="21"
+                fontWeight="700"
+                fill={textPrimary}
+              >
+                {truncate(node.word, 19)}
+              </text>
+
+              {/* Meaning */}
+              {node.meaning && (
+                <text
+                  x={node.x}
+                  y={cardY + 70}
+                  textAnchor="middle"
+                  fontFamily="DM Sans, sans-serif"
+                  fontSize="11"
+                  fontStyle="italic"
+                  fill={textMuted}
+                >
+                  {truncate(`"${node.meaning}"`, 28)}
+                </text>
+              )}
+
+              {/* Era */}
+              {node.era && (
+                <text
+                  x={node.x}
+                  y={cardY + 87}
+                  textAnchor="middle"
+                  fontFamily="DM Sans, sans-serif"
+                  fontSize="9.5"
+                  fontWeight="600"
+                  fill={node.color}
+                >
+                  {truncate(node.era, 26)}
+                </text>
+              )}
+            </g>
+          );
         })}
       </svg>
     </div>

@@ -1,5 +1,8 @@
 {
   "name": "Etymos - Linguistic Rootwork",
   "description": "An AI tool that visualizes the hierarchical evolution of words and their etymology as an interactive mindmap, showing transformation from their deepest roots to their current state.",
-  "requestFramePermissions": []
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

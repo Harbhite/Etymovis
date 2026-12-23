@@ -10,12 +10,13 @@ const SearchInput: React.FC<SearchInputProps> = ({ onBloom, isLoading }) => {
   const [word, setWord] = useState<string>('');
 
   const handleBloom = () => {
-    if (word.trim() !== '') {
-      onBloom(word);
+    const trimmed = word.trim();
+    if (trimmed !== '') {
+      onBloom(trimmed);
     }
   };
 
-  const handleKeyPress = (e: React.KeyboardEvent<HTMLInputElement>) => {
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' && !isLoading) {
       handleBloom();
     }
@@ -30,7 +31,7 @@ const SearchInput: React.FC<SearchInputProps> = ({ onBloom, isLoading }) => {
         className="flex-1 min-w-[150px] border-none outline-none px-4 py-3 font-sans text-base text-text-ink bg-transparent placeholder-text-light/50"
         value={word}
         onChange={(e) => setWord(e.target.value)}
-        onKeyPress={handleKeyPress}
+        onKeyDown={handleKeyDown}
         disabled={isLoading}
       />
       <button

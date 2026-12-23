@@ -9,10 +9,10 @@ const LoginModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
         </button>
         <h2 className="font-serif text-3xl mb-2 text-center">Curator Sign-in</h2>
         <p className="text-sm text-text-light text-center mb-8">Access your private linguistic library.</p>
-        <form className="space-y-4">
+        <form className="space-y-4" onSubmit={(e) => e.preventDefault()}>
           <input type="email" placeholder="Email" className="w-full p-3 rounded-xl border border-gray-200" />
           <input type="password" placeholder="Password" className="w-full p-3 rounded-xl border border-gray-200" />
-          <button className="w-full bg-accent-green text-white p-3 rounded-xl font-bold hover:bg-sage transition-colors">Enter Archives</button>
+          <button type="submit" className="w-full bg-accent-green text-white p-3 rounded-xl font-bold hover:bg-sage transition-colors">Enter Archives</button>
         </form>
         <div className="mt-8 pt-6 border-t border-gray-100 flex justify-between items-center text-xs text-text-light">
           <span>Need a membership?</span>
