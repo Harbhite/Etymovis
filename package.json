@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
+    "@tailwindcss/vite": "^4.3.5",
     "@types/express": "^5.0.6",
     "d3": "7.9.0",
     "d3-sankey": "0.12.3",
@@ -22,6 +23,7 @@
     "mermaid": "^11.13.0",
     "react": "^19.2.3",
     "react-dom": "^19.2.3",
+    "tailwindcss": "^4.3.5",
     "tsx": "^4.23.16"
   },
   "devDependencies": {

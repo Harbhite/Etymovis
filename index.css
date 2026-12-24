@@ -1,0 +1,57 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg-paper: #F9F8F4;
+  --color-text-ink: #2A2622;
+  --color-text-light: #6B635B;
+  --color-accent-green: #4A5D45;
+  --color-accent-terra: #C27B66;
+  --color-accent-clay: #A68A78;
+  --color-card-glass: rgba(255, 255, 255, 0.6);
+  --color-sage: #5E7153;
+  --color-brick: #964B3B;
+  --color-deep-sea: #3B5B66;
+  --color-sand: #D4A373;
+  --color-dark-bg: #1a1918;
+
+  --font-serif: "Cormorant Garamond", Georgia, serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+
+  --shadow-soft: 0 20px 40px -10px rgba(42, 38, 34, 0.1);
+  --shadow-deep: 0 30px 60px -12px rgba(42, 38, 34, 0.25);
+
+  --animate-float: float 6s ease-in-out infinite;
+}
+
+@keyframes float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-20px); }
+}
+
+@keyframes slide-in-top {
+  from { opacity: 0; transform: translateY(-10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.animate-slide-in-top {
+  animation: slide-in-top 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes etymos-confetti {
+  0% { transform: translate(-50%, -50%) scale(0) rotate(0deg); opacity: 1; }
+  50% { opacity: 1; }
+  100% { transform: translate(calc(-50% + var(--tx)), calc(-50% + var(--ty))) scale(1) rotate(var(--rot)); opacity: 0; }
+}
+
+.etymos-confetti-piece {
+  animation: etymos-confetti 2.4s cubic-bezier(0.1, 1, 0.1, 1) forwards;
+}
+
+@keyframes etymos-slide-up {
+  from { transform: translateY(20px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+.animate-slide-up {
+  animation: etymos-slide-up 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}

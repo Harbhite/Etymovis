@@ -8,9 +8,10 @@ const LoadingSpinner: React.FC<LoadingSpinnerProps> = ({ progress }) => {
   const [status, setStatus] = useState('Germinating seed...');
 
   useEffect(() => {
-    if (progress < 30) setStatus('Sifting through ancient roots...');
-    else if (progress < 60) setStatus('Tracing phonetic branches...');
-    else if (progress < 90) setStatus('Unfolding lineage...');
+    if (progress < 22) setStatus('Sifting through ancient roots...');
+    else if (progress < 46) setStatus('Tracing phonetic shifts & cognates...');
+    else if (progress < 70) setStatus('Mapping historical eras...');
+    else if (progress < 94) setStatus('Synthesizing full lineage...');
     else setStatus('Blooming...');
   }, [progress]);
 
@@ -59,16 +60,6 @@ const LoadingSpinner: React.FC<LoadingSpinnerProps> = ({ progress }) => {
           {Math.round(progress)}% Established
         </p>
       </div>
-
-      <style>{`
-        @keyframes slide-up {
-          from { transform: translateY(20px); opacity: 0; }
-          to { transform: translateY(0); opacity: 1; }
-        }
-        .animate-slide-up {
-          animation: slide-up 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-        }
-      `}</style>
     </div>
   );
 };

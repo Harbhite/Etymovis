@@ -32,17 +32,19 @@ const SunburstDiagram: React.FC<DiagramProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
+  const hoverRef = useRef(onNodeHover);
+  const leaveRef = useRef(onNodeLeave);
+  hoverRef.current = onNodeHover;
+  leaveRef.current = onNodeLeave;
   const [dim, setDim] = useState({ w: 900, h: 660 });
-  const [focusedNode, setFocusedNode] = useState<EtymologyTree | null>(null);
 
   useLayoutEffect(() => {
     const update = () => {
       if (!containerRef.current) return;
       const { width, height } = containerRef.current.getBoundingClientRect();
-      setDim({
-        w: Math.max(width, 640),
-        h: isFullScreen ? Math.max(window.innerHeight, 660) : Math.max(height, 640),
-      });
+      const nextW = Math.round(Math.max(width, 640));
+      const nextH = Math.round(isFullScreen ? Math.max(window.innerHeight, 660) : Math.max(height, 640));
+      setDim((prev) => (prev.w === nextW && prev.h === nextH ? prev : { w: nextW, h: nextH }));
     };
     update();
     const ro = new ResizeObserver(update);
@@ -53,10 +55,6 @@ const SunburstDiagram: React.FC<DiagramProps> = ({
       window.removeEventListener('resize', update);
     };
   }, [isFullScreen]);
-
-  useEffect(() => {
-    setFocusedNode(null);
-  }, [data]);
 
   useEffect(() => {
     if (!data || !svgRef.current) return;
@@ -104,6 +102,8 @@ const SunburstDiagram: React.FC<DiagramProps> = ({
 
     const segments = partitioned.descendants().filter((d) => d.depth > 0);
 
+    let updateCenter: (node: EtymologyTree | null) => void = () => {};
+
     const segG = g
       .append('g')
       .selectAll('path')
@@ -119,12 +119,12 @@ const SunburstDiagram: React.FC<DiagramProps> = ({
       })
       .style('cursor', 'pointer')
       .on('mouseenter', (e: MouseEvent, d) => {
-        setFocusedNode(d.data);
-        onNodeHover?.({ x: e.clientX, y: e.clientY, content: d.data });
+        updateCenter(d.data);
+        hoverRef.current?.({ x: e.clientX, y: e.clientY, content: d.data });
       })
       .on('mouseleave', () => {
-        setFocusedNode(null);
-        onNodeLeave?.();
+        updateCenter(null);
+        leaveRef.current?.();
       });
 
     // Subtle arc labels where space allows
@@ -165,22 +165,21 @@ const SunburstDiagram: React.FC<DiagramProps> = ({
         return truncateText(d.data.word, maxChars);
       });
 
-    // Center core disc (modern word or hovered ancestor)
-    const active = focusedNode || data;
+    // Center core disc (modern word or hovered ancestor updated imperatively without rebuilding SVG)
     const centerG = g
       .append('g')
       .style('cursor', 'pointer')
-      .on('mouseenter', (e: MouseEvent) => onNodeHover?.({ x: e.clientX, y: e.clientY, content: data }))
-      .on('mouseleave', () => onNodeLeave?.());
+      .on('mouseenter', (e: MouseEvent) => hoverRef.current?.({ x: e.clientX, y: e.clientY, content: data }))
+      .on('mouseleave', () => leaveRef.current?.());
 
-    centerG
+    const centerCircle = centerG
       .append('circle')
       .attr('r', innerCore - 3)
       .attr('fill', palette.surface)
-      .attr('stroke', focusedNode ? getFamilyColor(focusedNode.language) : palette.accent)
+      .attr('stroke', palette.accent)
       .attr('stroke-width', 2.5);
 
-    centerG
+    const centerLang = centerG
       .append('text')
       .attr('y', -18)
       .attr('text-anchor', 'middle')
@@ -189,9 +188,9 @@ const SunburstDiagram: React.FC<DiagramProps> = ({
       .attr('font-weight', 700)
       .attr('letter-spacing', '0.12em')
       .attr('fill', palette.textMuted)
-      .text(focusedNode ? truncateText(focusedNode.language.toUpperCase(), 16) : 'MODERN ROOT');
+      .text('MODERN ROOT');
 
-    centerG
+    const centerWord = centerG
       .append('text')
       .attr('y', 6)
       .attr('text-anchor', 'middle')
@@ -199,18 +198,24 @@ const SunburstDiagram: React.FC<DiagramProps> = ({
       .attr('font-size', 22)
       .attr('font-weight', 700)
       .attr('fill', palette.textPrimary)
-      .text(truncateText(active.word, 12));
+      .text(truncateText(data.word, 12));
 
-    if (active.era) {
-      centerG
-        .append('text')
-        .attr('y', 26)
-        .attr('text-anchor', 'middle')
-        .attr('font-family', 'DM Sans, sans-serif')
-        .attr('font-size', 9)
-        .attr('fill', palette.textMuted)
-        .text(truncateText(active.era, 18));
-    }
+    const centerEra = centerG
+      .append('text')
+      .attr('y', 26)
+      .attr('text-anchor', 'middle')
+      .attr('font-family', 'DM Sans, sans-serif')
+      .attr('font-size', 9)
+      .attr('fill', palette.textMuted)
+      .text(data.era ? truncateText(data.era, 18) : '');
+
+    updateCenter = (focused: EtymologyTree | null) => {
+      const target = focused || data;
+      centerCircle.attr('stroke', focused ? getFamilyColor(focused.language) : palette.accent);
+      centerLang.text(focused ? truncateText(focused.language.toUpperCase(), 16) : 'MODERN ROOT');
+      centerWord.text(truncateText(target.word, 12));
+      centerEra.text(target.era ? truncateText(target.era, 18) : '');
+    };
 
     // Remove unused var warning
     void segG;
@@ -242,7 +247,7 @@ const SunburstDiagram: React.FC<DiagramProps> = ({
         .attr('fill', palette.textMuted)
         .text(f.name);
     });
-  }, [data, dim, isDarkMode, searchTerm, focusedNode, onNodeHover, onNodeLeave]);
+  }, [data, dim, isDarkMode, searchTerm]);
 
   useEffect(() => {
     if (exportTrigger && svgRef.current) {

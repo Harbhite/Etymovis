@@ -80,16 +80,19 @@ const FishboneDiagram: React.FC<FishboneDiagramProps> = ({
 }) => {
   const svgRef = useRef<SVGSVGElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const hoverRef = useRef(onNodeHover);
+  const leaveRef = useRef(onNodeLeave);
+  hoverRef.current = onNodeHover;
+  leaveRef.current = onNodeLeave;
   const [containerDim, setContainerDim] = useState({ w: 900, h: 600 });
 
   useLayoutEffect(() => {
     const updateSize = () => {
       if (!containerRef.current) return;
       const { width, height } = containerRef.current.getBoundingClientRect();
-      setContainerDim({
-        w: Math.max(width, 600),
-        h: isFullScreen ? Math.max(window.innerHeight, 600) : Math.max(height, 600),
-      });
+      const nextW = Math.round(Math.max(width, 600));
+      const nextH = Math.round(isFullScreen ? Math.max(window.innerHeight, 600) : Math.max(height, 600));
+      setContainerDim((prev) => (prev.w === nextW && prev.h === nextH ? prev : { w: nextW, h: nextH }));
     };
 
     updateSize();
@@ -228,8 +231,8 @@ const FishboneDiagram: React.FC<FishboneDiagramProps> = ({
         .attr('transform', `translate(${xEnd}, ${yEnd})`)
         .style('cursor', 'pointer')
         .attr('opacity', opacity)
-        .on('mouseenter', (e: MouseEvent) => onNodeHover?.({ x: e.clientX, y: e.clientY, content: node }))
-        .on('mouseleave', () => onNodeLeave?.());
+        .on('mouseenter', (e: MouseEvent) => hoverRef.current?.({ x: e.clientX, y: e.clientY, content: node }))
+        .on('mouseleave', () => leaveRef.current?.());
 
       if (isMatch) {
         nodeG
@@ -304,8 +307,8 @@ const FishboneDiagram: React.FC<FishboneDiagramProps> = ({
           .attr('transform', `translate(${subX}, ${subY})`)
           .style('cursor', 'pointer')
           .attr('opacity', bOpacity)
-          .on('mouseenter', (e: MouseEvent) => onNodeHover?.({ x: e.clientX, y: e.clientY, content: branchNode }))
-          .on('mouseleave', () => onNodeLeave?.());
+          .on('mouseenter', (e: MouseEvent) => hoverRef.current?.({ x: e.clientX, y: e.clientY, content: branchNode }))
+          .on('mouseleave', () => leaveRef.current?.());
 
         subG
           .append('circle')
@@ -346,8 +349,8 @@ const FishboneDiagram: React.FC<FishboneDiagramProps> = ({
       .attr('transform', `translate(${headX}, ${midY})`)
       .style('cursor', 'pointer')
       .attr('opacity', headOpacity)
-      .on('mouseenter', (e: MouseEvent) => onNodeHover?.({ x: e.clientX, y: e.clientY, content: data }))
-      .on('mouseleave', () => onNodeLeave?.());
+      .on('mouseenter', (e: MouseEvent) => hoverRef.current?.({ x: e.clientX, y: e.clientY, content: data }))
+      .on('mouseleave', () => leaveRef.current?.());
 
     headG
       .append('path')
@@ -409,8 +412,8 @@ const FishboneDiagram: React.FC<FishboneDiagramProps> = ({
         .append('g')
         .attr('transform', `translate(${subX}, ${subY})`)
         .style('cursor', 'pointer')
-        .on('mouseenter', (e: MouseEvent) => onNodeHover?.({ x: e.clientX, y: e.clientY, content: branchNode }))
-        .on('mouseleave', () => onNodeLeave?.());
+        .on('mouseenter', (e: MouseEvent) => hoverRef.current?.({ x: e.clientX, y: e.clientY, content: branchNode }))
+        .on('mouseleave', () => leaveRef.current?.());
 
       subG.append('circle').attr('r', 5).attr('fill', bColor).attr('stroke', strokeContrast).attr('stroke-width', 1);
       subG
@@ -424,7 +427,7 @@ const FishboneDiagram: React.FC<FishboneDiagramProps> = ({
         .attr('fill', textPrimary)
         .text(truncateText(branchNode.word, 18));
     });
-  }, [data, containerDim, isDarkMode, searchTerm, onNodeHover, onNodeLeave]);
+  }, [data, containerDim, isDarkMode, searchTerm]);
 
   useEffect(() => {
     if (exportTrigger && svgRef.current) {

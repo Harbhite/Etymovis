@@ -32,16 +32,19 @@ const RadialTreeDiagram: React.FC<DiagramProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
+  const hoverRef = useRef(onNodeHover);
+  const leaveRef = useRef(onNodeLeave);
+  hoverRef.current = onNodeHover;
+  leaveRef.current = onNodeLeave;
   const [dim, setDim] = useState({ w: 900, h: 660 });
 
   useLayoutEffect(() => {
     const update = () => {
       if (!containerRef.current) return;
       const { width, height } = containerRef.current.getBoundingClientRect();
-      setDim({
-        w: Math.max(width, 640),
-        h: isFullScreen ? Math.max(window.innerHeight, 660) : Math.max(height, 640),
-      });
+      const nextW = Math.round(Math.max(width, 640));
+      const nextH = Math.round(isFullScreen ? Math.max(window.innerHeight, 660) : Math.max(height, 640));
+      setDim((prev) => (prev.w === nextW && prev.h === nextH ? prev : { w: nextW, h: nextH }));
     };
     update();
     const ro = new ResizeObserver(update);
@@ -172,8 +175,8 @@ const RadialTreeDiagram: React.FC<DiagramProps> = ({
       )
       .style('cursor', 'pointer')
       .attr('opacity', (d) => (!hasSearch || matchesEtymologyQuery(d.data, trimmed) ? 1 : 0.35))
-      .on('mouseenter', (e: MouseEvent, d) => onNodeHover?.({ x: e.clientX, y: e.clientY, content: d.data }))
-      .on('mouseleave', () => onNodeLeave?.());
+      .on('mouseenter', (e: MouseEvent, d) => hoverRef.current?.({ x: e.clientX, y: e.clientY, content: d.data }))
+      .on('mouseleave', () => leaveRef.current?.());
 
     // Halo for search matches
     nodeG
@@ -274,7 +277,7 @@ const RadialTreeDiagram: React.FC<DiagramProps> = ({
         .attr('fill', palette.textMuted)
         .text(f.name);
     });
-  }, [data, dim, isDarkMode, searchTerm, onNodeHover, onNodeLeave]);
+  }, [data, dim, isDarkMode, searchTerm]);
 
   useEffect(() => {
     if (exportTrigger && svgRef.current) {

@@ -1,22 +1,81 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react';
 import SearchInput from './components/SearchInput';
-import ChronologicalLine from './components/ChronologicalLine';
-import ListView from './components/ListView';
 import NodeTooltip from './components/NodeTooltip';
-import FishboneDiagram from './components/FishboneDiagram';
-import MermaidDiagram from './components/MermaidDiagram';
-import RadialTreeDiagram from './components/RadialTreeDiagram';
-import SunburstDiagram from './components/SunburstDiagram';
-import DendrogramDiagram from './components/DendrogramDiagram';
-import ForceConstellationDiagram from './components/ForceConstellationDiagram';
-import SankeyRiverDiagram from './components/SankeyRiverDiagram';
 import LoadingSpinner from './components/LoadingSpinner';
-import AboutSection from './components/AboutSection';
-import GardenSection from './components/GardenSection';
-import LoginModal from './components/LoginModal';
 import { fetchEtymology } from './services/geminiService';
 import { EtymologyTree } from './types';
 import { exportSvgAs, exportHtmlAs, ExportFormat } from './utils/exportUtils';
+
+const ChronologicalLine = lazy(() => import('./components/ChronologicalLine'));
+const ListView = lazy(() => import('./components/ListView'));
+const FishboneDiagram = lazy(() => import('./components/FishboneDiagram'));
+const MermaidDiagram = lazy(() => import('./components/MermaidDiagram'));
+const RadialTreeDiagram = lazy(() => import('./components/RadialTreeDiagram'));
+const SunburstDiagram = lazy(() => import('./components/SunburstDiagram'));
+const DendrogramDiagram = lazy(() => import('./components/DendrogramDiagram'));
+const ForceConstellationDiagram = lazy(() => import('./components/ForceConstellationDiagram'));
+const SankeyRiverDiagram = lazy(() => import('./components/SankeyRiverDiagram'));
+const AboutSection = lazy(() => import('./components/AboutSection'));
+const GardenSection = lazy(() => import('./components/GardenSection'));
+const LoginModal = lazy(() => import('./components/LoginModal'));
+
+interface ErrorBoundaryProps {
+  resetKey: string;
+  isDarkMode: boolean;
+  children: React.ReactNode;
+}
+
+interface ErrorBoundaryState {
+  hasError: boolean;
+}
+
+class VisualizationErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  declare props: Readonly<ErrorBoundaryProps>;
+  declare setState: (next: Partial<ErrorBoundaryState>) => void;
+  state: ErrorBoundaryState = { hasError: false };
+
+  static getDerivedStateFromError(): ErrorBoundaryState {
+    return { hasError: true };
+  }
+
+  componentDidUpdate(prevProps: ErrorBoundaryProps) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
+      this.setState({ hasError: false });
+    }
+  }
+
+  componentDidCatch(err: Error) {
+    console.error('Visualization render error:', err);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div
+          className={`p-8 rounded-xl border text-center max-w-md ${
+            this.props.isDarkMode
+              ? 'bg-white/5 border-white/15 text-bg-paper'
+              : 'bg-white border-brick/25 text-text-ink'
+          }`}
+        >
+          <p className="font-serif text-xl mb-2">Unable to render this view</p>
+          <p className="text-sm opacity-70">Try switching to another visualization format.</p>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+const ViewFallback: React.FC<{ isDarkMode: boolean }> = ({ isDarkMode }) => (
+  <div
+    className={`w-full min-h-[420px] flex items-center justify-center rounded-xl ${
+      isDarkMode ? 'bg-white/[0.03] text-white/60' : 'bg-black/[0.02] text-text-light'
+    }`}
+  >
+    <span className="font-serif italic text-lg animate-pulse">Unfolding view…</span>
+  </div>
+);
 
 type VisualizationMode =
   | 'list'
@@ -119,6 +178,8 @@ const App: React.FC = () => {
   const isExportingRef = useRef<boolean>(false);
   const confettiTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const progressIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   const [visualizationMode, setVisualizationMode] = useState<VisualizationMode>('chronological');
   const [isFullScreen, setIsFullScreen] = useState(false);
@@ -130,6 +191,8 @@ const App: React.FC = () => {
     if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
     noticeTimerRef.current = setTimeout(() => setExportNotice(null), 3500);
   }, []);
+
+  const handleNodeLeave = useCallback(() => setTooltip(null), []);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -145,6 +208,8 @@ const App: React.FC = () => {
     return () => {
       if (confettiTimerRef.current) clearTimeout(confettiTimerRef.current);
       if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+      if (progressIntervalRef.current) clearInterval(progressIntervalRef.current);
+      abortControllerRef.current?.abort();
     };
   }, []);
 
@@ -158,9 +223,20 @@ const App: React.FC = () => {
     return () => window.removeEventListener('keydown', handleEsc);
   }, [isFullScreen]);
 
-  const handleBloom = async (rawWord: string) => {
+  const handleBloom = useCallback(async (rawWord: string) => {
     const word = rawWord.trim();
-    if (!word || isLoading) return;
+    if (!word) return;
+
+    const MIN_LOADER_MS = 7000;
+
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    if (progressIntervalRef.current) {
+      clearInterval(progressIntervalRef.current);
+      progressIntervalRef.current = null;
+    }
 
     setCurrentSearchWord(word);
     setSearchTerm('');
@@ -172,34 +248,69 @@ const App: React.FC = () => {
     setShowConfetti(false);
 
     const startTime = Date.now();
-    const progressInterval = setInterval(() => {
+    progressIntervalRef.current = setInterval(() => {
       const elapsed = Date.now() - startTime;
-      const currentP = Math.min(95, 95 * (1 - Math.exp(-elapsed / 4500)));
+      let currentP: number;
+      if (elapsed < MIN_LOADER_MS) {
+        // Smooth ease-out curve from 0% to 92% across the 7-second thinking window
+        const ratio = elapsed / MIN_LOADER_MS;
+        currentP = 92 * (1 - Math.pow(1 - ratio, 2));
+      } else {
+        // If lookup is still completing after 7s, gently ease from 92% toward 98%
+        currentP = Math.min(98, 92 + 6 * (1 - Math.exp(-(elapsed - MIN_LOADER_MS) / 5000)));
+      }
       setLoadingProgress(currentP);
     }, 60);
 
     try {
-      const data = await fetchEtymology(word);
-      clearInterval(progressInterval);
+      const data = await fetchEtymology(word, controller.signal);
+      if (controller.signal.aborted) return;
 
       if (!data) throw new Error('Could not find lineage for that word.');
+
+      const remaining = MIN_LOADER_MS - (Date.now() - startTime);
+      if (remaining > 0) {
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, remaining);
+          controller.signal.addEventListener(
+            'abort',
+            () => {
+              clearTimeout(timer);
+              resolve();
+            },
+            { once: true }
+          );
+        });
+      }
+      if (controller.signal.aborted) return;
+
+      if (progressIntervalRef.current) {
+        clearInterval(progressIntervalRef.current);
+        progressIntervalRef.current = null;
+      }
 
       setLoadingProgress(100);
       setEtymologyData(data);
       setActivePage('result');
       setShowConfetti(true);
       if (confettiTimerRef.current) clearTimeout(confettiTimerRef.current);
-      confettiTimerRef.current = setTimeout(() => setShowConfetti(false), 2800);
+      confettiTimerRef.current = setTimeout(() => setShowConfetti(false), 2600);
     } catch (err: unknown) {
-      clearInterval(progressInterval);
+      if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) return;
+      if (progressIntervalRef.current) {
+        clearInterval(progressIntervalRef.current);
+        progressIntervalRef.current = null;
+      }
       const message = err instanceof Error ? err.message : 'Bloom failed. Please try another word.';
       setError(message);
       setActivePage('home');
     } finally {
-      setIsLoading(false);
-      setTooltip(null);
+      if (!controller.signal.aborted) {
+        setIsLoading(false);
+        setTooltip(null);
+      }
     }
-  };
+  }, []);
 
   const handleContentExport = useCallback(
     async (content: SVGSVGElement | HTMLElement | null, isSvg: boolean) => {
@@ -229,6 +340,20 @@ const App: React.FC = () => {
       }
     },
     [currentSearchWord, visualizationMode, exportTrigger, isDarkMode, etymologyData, showNotice]
+  );
+
+  const handleSvgExport = useCallback(
+    (content: SVGSVGElement | null) => {
+      void handleContentExport(content, true);
+    },
+    [handleContentExport]
+  );
+
+  const handleHtmlExport = useCallback(
+    (content: HTMLElement | null) => {
+      void handleContentExport(content, false);
+    },
+    [handleContentExport]
   );
 
   const matchCount = useMemo(
@@ -292,11 +417,13 @@ const App: React.FC = () => {
         </div>
       </nav>
 
-      {activePage === 'about' && <AboutSection isDarkMode={isDarkMode} onClose={() => setActivePage(etymologyData ? 'result' : 'home')} />}
-      {activePage === 'garden' && (
-        <GardenSection isDarkMode={isDarkMode} onClose={() => setActivePage(etymologyData ? 'result' : 'home')} onSelect={handleBloom} />
-      )}
-      {activePage === 'login' && <LoginModal onClose={() => setActivePage('home')} />}
+      <Suspense fallback={null}>
+        {activePage === 'about' && <AboutSection isDarkMode={isDarkMode} onClose={() => setActivePage(etymologyData ? 'result' : 'home')} />}
+        {activePage === 'garden' && (
+          <GardenSection isDarkMode={isDarkMode} onClose={() => setActivePage(etymologyData ? 'result' : 'home')} onSelect={handleBloom} />
+        )}
+        {activePage === 'login' && <LoginModal onClose={() => setActivePage('home')} />}
+      </Suspense>
 
       {/* Home Page Content */}
       {activePage === 'home' && !isFullScreen && (
@@ -472,116 +599,118 @@ const App: React.FC = () => {
           {isLoading ? (
             <LoadingSpinner progress={loadingProgress} />
           ) : etymologyData ? (
-            <>
-              {visualizationMode === 'fishbone' && (
-                <FishboneDiagram
-                  data={etymologyData}
-                  exportTrigger={exportTrigger}
-                  onContentReadyForExport={(c) => handleContentExport(c, true)}
-                  isFullScreen={isFullScreen}
-                  isDarkMode={isDarkMode}
-                  searchTerm={searchTerm}
-                  onNodeHover={setTooltip}
-                  onNodeLeave={() => setTooltip(null)}
-                />
-              )}
-              {visualizationMode === 'mermaid' && (
-                <MermaidDiagram
-                  data={etymologyData}
-                  exportTrigger={exportTrigger}
-                  onContentReadyForExport={(c) => handleContentExport(c, true)}
-                  isFullScreen={isFullScreen}
-                  isDarkMode={isDarkMode}
-                  searchTerm={searchTerm}
-                  onNodeHover={setTooltip}
-                  onNodeLeave={() => setTooltip(null)}
-                />
-              )}
-              {visualizationMode === 'chronological' && (
-                <ChronologicalLine
-                  data={etymologyData}
-                  exportTrigger={exportTrigger}
-                  onContentReadyForExport={(c) => handleContentExport(c, true)}
-                  isFullScreen={isFullScreen}
-                  isDarkMode={isDarkMode}
-                  searchTerm={searchTerm}
-                  onNodeHover={setTooltip}
-                  onNodeLeave={() => setTooltip(null)}
-                />
-              )}
-              {visualizationMode === 'list' && (
-                <ListView
-                  data={etymologyData}
-                  exportTrigger={exportTrigger}
-                  onContentReadyForExport={(c) => handleContentExport(c, false)}
-                  isFullScreen={isFullScreen}
-                  isDarkMode={isDarkMode}
-                  searchTerm={searchTerm}
-                  onNodeHover={setTooltip}
-                  onNodeLeave={() => setTooltip(null)}
-                />
-              )}
-              {visualizationMode === 'radial' && (
-                <RadialTreeDiagram
-                  data={etymologyData}
-                  exportTrigger={exportTrigger}
-                  onContentReadyForExport={(c) => handleContentExport(c, true)}
-                  isFullScreen={isFullScreen}
-                  isDarkMode={isDarkMode}
-                  searchTerm={searchTerm}
-                  onNodeHover={setTooltip}
-                  onNodeLeave={() => setTooltip(null)}
-                />
-              )}
-              {visualizationMode === 'sunburst' && (
-                <SunburstDiagram
-                  data={etymologyData}
-                  exportTrigger={exportTrigger}
-                  onContentReadyForExport={(c) => handleContentExport(c, true)}
-                  isFullScreen={isFullScreen}
-                  isDarkMode={isDarkMode}
-                  searchTerm={searchTerm}
-                  onNodeHover={setTooltip}
-                  onNodeLeave={() => setTooltip(null)}
-                />
-              )}
-              {visualizationMode === 'dendrogram' && (
-                <DendrogramDiagram
-                  data={etymologyData}
-                  exportTrigger={exportTrigger}
-                  onContentReadyForExport={(c) => handleContentExport(c, true)}
-                  isFullScreen={isFullScreen}
-                  isDarkMode={isDarkMode}
-                  searchTerm={searchTerm}
-                  onNodeHover={setTooltip}
-                  onNodeLeave={() => setTooltip(null)}
-                />
-              )}
-              {visualizationMode === 'constellation' && (
-                <ForceConstellationDiagram
-                  data={etymologyData}
-                  exportTrigger={exportTrigger}
-                  onContentReadyForExport={(c) => handleContentExport(c, true)}
-                  isFullScreen={isFullScreen}
-                  isDarkMode={isDarkMode}
-                  searchTerm={searchTerm}
-                  onNodeHover={setTooltip}
-                  onNodeLeave={() => setTooltip(null)}
-                />
-              )}
-              {visualizationMode === 'river' && (
-                <SankeyRiverDiagram
-                  data={etymologyData}
-                  exportTrigger={exportTrigger}
-                  onContentReadyForExport={(c) => handleContentExport(c, true)}
-                  isFullScreen={isFullScreen}
-                  isDarkMode={isDarkMode}
-                  searchTerm={searchTerm}
-                  onNodeHover={setTooltip}
-                  onNodeLeave={() => setTooltip(null)}
-                />
-              )}
-            </>
+            <VisualizationErrorBoundary resetKey={`${currentSearchWord}-${visualizationMode}`} isDarkMode={isDarkMode}>
+              <Suspense fallback={<ViewFallback isDarkMode={isDarkMode} />}>
+                {visualizationMode === 'fishbone' && (
+                  <FishboneDiagram
+                    data={etymologyData}
+                    exportTrigger={exportTrigger}
+                    onContentReadyForExport={handleSvgExport}
+                    isFullScreen={isFullScreen}
+                    isDarkMode={isDarkMode}
+                    searchTerm={searchTerm}
+                    onNodeHover={setTooltip}
+                    onNodeLeave={handleNodeLeave}
+                  />
+                )}
+                {visualizationMode === 'mermaid' && (
+                  <MermaidDiagram
+                    data={etymologyData}
+                    exportTrigger={exportTrigger}
+                    onContentReadyForExport={handleSvgExport}
+                    isFullScreen={isFullScreen}
+                    isDarkMode={isDarkMode}
+                    searchTerm={searchTerm}
+                    onNodeHover={setTooltip}
+                    onNodeLeave={handleNodeLeave}
+                  />
+                )}
+                {visualizationMode === 'chronological' && (
+                  <ChronologicalLine
+                    data={etymologyData}
+                    exportTrigger={exportTrigger}
+                    onContentReadyForExport={handleSvgExport}
+                    isFullScreen={isFullScreen}
+                    isDarkMode={isDarkMode}
+                    searchTerm={searchTerm}
+                    onNodeHover={setTooltip}
+                    onNodeLeave={handleNodeLeave}
+                  />
+                )}
+                {visualizationMode === 'list' && (
+                  <ListView
+                    data={etymologyData}
+                    exportTrigger={exportTrigger}
+                    onContentReadyForExport={handleHtmlExport}
+                    isFullScreen={isFullScreen}
+                    isDarkMode={isDarkMode}
+                    searchTerm={searchTerm}
+                    onNodeHover={setTooltip}
+                    onNodeLeave={handleNodeLeave}
+                  />
+                )}
+                {visualizationMode === 'radial' && (
+                  <RadialTreeDiagram
+                    data={etymologyData}
+                    exportTrigger={exportTrigger}
+                    onContentReadyForExport={handleSvgExport}
+                    isFullScreen={isFullScreen}
+                    isDarkMode={isDarkMode}
+                    searchTerm={searchTerm}
+                    onNodeHover={setTooltip}
+                    onNodeLeave={handleNodeLeave}
+                  />
+                )}
+                {visualizationMode === 'sunburst' && (
+                  <SunburstDiagram
+                    data={etymologyData}
+                    exportTrigger={exportTrigger}
+                    onContentReadyForExport={handleSvgExport}
+                    isFullScreen={isFullScreen}
+                    isDarkMode={isDarkMode}
+                    searchTerm={searchTerm}
+                    onNodeHover={setTooltip}
+                    onNodeLeave={handleNodeLeave}
+                  />
+                )}
+                {visualizationMode === 'dendrogram' && (
+                  <DendrogramDiagram
+                    data={etymologyData}
+                    exportTrigger={exportTrigger}
+                    onContentReadyForExport={handleSvgExport}
+                    isFullScreen={isFullScreen}
+                    isDarkMode={isDarkMode}
+                    searchTerm={searchTerm}
+                    onNodeHover={setTooltip}
+                    onNodeLeave={handleNodeLeave}
+                  />
+                )}
+                {visualizationMode === 'constellation' && (
+                  <ForceConstellationDiagram
+                    data={etymologyData}
+                    exportTrigger={exportTrigger}
+                    onContentReadyForExport={handleSvgExport}
+                    isFullScreen={isFullScreen}
+                    isDarkMode={isDarkMode}
+                    searchTerm={searchTerm}
+                    onNodeHover={setTooltip}
+                    onNodeLeave={handleNodeLeave}
+                  />
+                )}
+                {visualizationMode === 'river' && (
+                  <SankeyRiverDiagram
+                    data={etymologyData}
+                    exportTrigger={exportTrigger}
+                    onContentReadyForExport={handleSvgExport}
+                    isFullScreen={isFullScreen}
+                    isDarkMode={isDarkMode}
+                    searchTerm={searchTerm}
+                    onNodeHover={setTooltip}
+                    onNodeLeave={handleNodeLeave}
+                  />
+                )}
+              </Suspense>
+            </VisualizationErrorBoundary>
           ) : (
             <div
               className={`text-center font-serif text-xl italic opacity-50 transition-colors duration-500 p-8 ${
@@ -658,23 +787,6 @@ const App: React.FC = () => {
         />
       )}
 
-      <style>{`
-        @keyframes slide-in-top {
-          from { opacity: 0; transform: translateY(-10px); }
-          to { opacity: 1; transform: translateY(0); }
-        }
-        .animate-slide-in-top {
-          animation: slide-in-top 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-        }
-        @keyframes etymos-confetti {
-          0% { transform: translate(-50%, -50%) scale(0) rotate(0deg); opacity: 1; }
-          50% { opacity: 1; }
-          100% { transform: translate(calc(-50% + var(--tx)), calc(-50% + var(--ty))) scale(1) rotate(var(--rot)); opacity: 0; }
-        }
-        .etymos-confetti-piece {
-          animation: etymos-confetti 2.4s cubic-bezier(0.1, 1, 0.1, 1) forwards;
-        }
-      `}</style>
     </div>
   );
 };

@@ -77,6 +77,10 @@ const MermaidDiagram: React.FC<MermaidDiagramProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const svgMountRef = useRef<HTMLDivElement>(null);
   const nodeDataMapRef = useRef<Map<string, EtymologyTree>>(new Map());
+  const hoverRef = useRef(onNodeHover);
+  const leaveRef = useRef(onNodeLeave);
+  hoverRef.current = onNodeHover;
+  leaveRef.current = onNodeLeave;
   const [renderError, setRenderError] = useState<string | null>(null);
   const [svgVersion, setSvgVersion] = useState(0);
 
@@ -213,7 +217,7 @@ const MermaidDiagram: React.FC<MermaidDiagramProps> = ({
   // Attach hover listeners cleanly to rendered SVG nodes
   useEffect(() => {
     const mount = svgMountRef.current;
-    if (!mount || (!onNodeHover && !onNodeLeave)) return;
+    if (!mount) return;
 
     const handleMouseOver = (e: MouseEvent) => {
       const target = e.target as Element | null;
@@ -225,14 +229,14 @@ const MermaidDiagram: React.FC<MermaidDiagramProps> = ({
       const nodeId = match ? match[1] : rawId;
       const nodeData = nodeDataMapRef.current.get(nodeId);
       if (nodeData) {
-        onNodeHover?.({ x: e.clientX, y: e.clientY, content: nodeData });
+        hoverRef.current?.({ x: e.clientX, y: e.clientY, content: nodeData });
       }
     };
 
     const handleMouseOut = (e: MouseEvent) => {
       const target = e.target as Element | null;
       if (target?.closest('.node')) {
-        onNodeLeave?.();
+        leaveRef.current?.();
       }
     };
 
@@ -242,7 +246,7 @@ const MermaidDiagram: React.FC<MermaidDiagramProps> = ({
       mount.removeEventListener('mouseover', handleMouseOver);
       mount.removeEventListener('mouseout', handleMouseOut);
     };
-  }, [svgVersion, onNodeHover, onNodeLeave]);
+  }, [svgVersion]);
 
   if (!data) {
     return (

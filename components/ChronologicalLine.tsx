@@ -124,10 +124,9 @@ const ChronologicalLine: React.FC<ChronologicalLineProps> = ({
     const updateSize = () => {
       if (!containerRef.current) return;
       const { width, height } = containerRef.current.getBoundingClientRect();
-      setContainerDim({
-        width: Math.max(width, 600),
-        height: isFullScreen ? Math.max(window.innerHeight, 600) : Math.max(height, 600),
-      });
+      const nextW = Math.round(Math.max(width, 600));
+      const nextH = Math.round(isFullScreen ? Math.max(window.innerHeight, 600) : Math.max(height, 600));
+      setContainerDim((prev) => (prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH }));
     };
 
     updateSize();

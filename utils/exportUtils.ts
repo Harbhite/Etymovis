@@ -1,5 +1,3 @@
-import html2canvas from 'html2canvas';
-import { jsPDF } from 'jspdf';
 import type { EtymologyTree } from '../types';
 
 export type ExportFormat = 'png' | 'svg' | 'pdf' | 'jpeg';
@@ -62,6 +60,7 @@ const exportCanvasAsFormat = async (
       : canvas;
 
   if (format === 'pdf') {
+    const { jsPDF } = await import('jspdf');
     const imgData = finalCanvas.toDataURL('image/png');
     const w = finalCanvas.width;
     const h = finalCanvas.height;
@@ -321,6 +320,7 @@ export const exportSvgAs = async (
     await exportCanvasAsFormat(canvas, format, fileName, bgColor);
   } catch (err) {
     console.warn('Direct SVG rasterization fell back to html2canvas:', err);
+    const { default: html2canvas } = await import('html2canvas');
     const target = (svgElement.parentElement || svgElement) as HTMLElement;
     const canvas = await html2canvas(target, {
       scale: 2,
@@ -363,6 +363,7 @@ export const exportHtmlAs = async (
   const fullHeight = Math.ceil(Math.max(htmlElement.scrollHeight, htmlElement.offsetHeight));
   const scale = Math.min(2, MAX_CANVAS_EDGE / Math.max(fullWidth, fullHeight, 1));
 
+  const { default: html2canvas } = await import('html2canvas');
   const canvas = await html2canvas(htmlElement, {
     scale,
     useCORS: true,
